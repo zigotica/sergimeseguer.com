@@ -111,15 +111,8 @@ export function initCursor(): void {
     return;
   }
 
-  const ffCursor = 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'6\' height=\'6\' viewBox=\'0 0 6 6\'%3E%3Crect width=\'6\' height=\'6\' fill=\'%23c9826b\'/%3E%3C/svg%3E") 3 3, auto';
-  const interactiveCursor = 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'10\' height=\'10\' viewBox=\'0 0 6 6\'%3E%3Crect width=\'10\' height=\'10\' fill=\'%23c9826b\'/%3E%3C/svg%3E") 3 3, auto';
   const heroTarget = document.querySelector<HTMLElement>('[data-cursor-target]');
-  const interactiveElements = [...document.querySelectorAll<HTMLElement>('a, button, [role="button"]')];
-
-  document.body.style.cursor = ffCursor;
-  interactiveElements.forEach((element) => {
-    element.style.cursor = interactiveCursor;
-  });
+  document.body.classList.add('has-custom-cursor');
 
   let mx = 0;
   let my = 0;
@@ -127,6 +120,7 @@ export function initCursor(): void {
   let ry = 0;
   let morphT = 0;
   let animationFrame: number | undefined;
+  let destroyed = false;
 
   const MAX_PTS = 9;
   let fromShape = resample(randomShape(8), MAX_PTS);
@@ -154,11 +148,23 @@ export function initCursor(): void {
   const onHeroEnter = (): void => document.body.classList.add('cursor-targeting');
   const onHeroLeave = (): void => document.body.classList.remove('cursor-targeting');
 
+  function scheduleAnim(): void {
+    if (destroyed || document.hidden || animationFrame !== undefined) return;
+    animationFrame = requestAnimationFrame(animRing);
+  }
+
   function animRing(): void {
-    rx += (mx - rx) * 0.12;
-    ry += (my - ry) * 0.12;
-    cursorRing.style.setProperty('--cursor-x', `${rx}px`);
-    cursorRing.style.setProperty('--cursor-y', `${ry}px`);
+    animationFrame = undefined;
+    if (destroyed || document.hidden) return;
+
+    const dx = mx - rx;
+    const dy = my - ry;
+    if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+      rx += dx * 0.12;
+      ry += dy * 0.12;
+      cursorRing.style.setProperty('--cursor-x', `${rx.toFixed(1)}px`);
+      cursorRing.style.setProperty('--cursor-y', `${ry.toFixed(1)}px`);
+    }
 
     morphT += 0.007;
     if (morphT >= 1) {
@@ -169,34 +175,45 @@ export function initCursor(): void {
     }
 
     const et = easeInOut(morphT);
-    const points = fromShape.map(
-      (point, index) =>
-        `${lerp(point[0], toShape[index][0], et).toFixed(2)},${lerp(point[1], toShape[index][1], et).toFixed(2)}`,
-    );
-    cursorPoly.setAttribute('points', points.join(' '));
-    animationFrame = requestAnimationFrame(animRing);
+    let points = '';
+    for (let i = 0; i < MAX_PTS; i++) {
+      if (i > 0) points += ' ';
+      points += `${lerp(fromShape[i][0], toShape[i][0], et).toFixed(2)},${lerp(fromShape[i][1], toShape[i][1], et).toFixed(2)}`;
+    }
+    cursorPoly.setAttribute('points', points);
+    scheduleAnim();
   }
 
+  const onVisibilityChange = (): void => {
+    if (document.hidden) {
+      if (animationFrame !== undefined) {
+        cancelAnimationFrame(animationFrame);
+        animationFrame = undefined;
+      }
+    } else {
+      scheduleAnim();
+    }
+  };
+
   const destroy = (): void => {
+    destroyed = true;
     if (animationFrame !== undefined) cancelAnimationFrame(animationFrame);
     document.removeEventListener('mousemove', onMousemove);
     document.removeEventListener('pointerover', onPointerover);
     document.removeEventListener('pointerout', onPointerout);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
     heroTarget?.removeEventListener('mouseenter', onHeroEnter);
     heroTarget?.removeEventListener('mouseleave', onHeroLeave);
-    document.body.style.cursor = '';
-    interactiveElements.forEach((element) => {
-      element.style.cursor = '';
-    });
-    document.body.classList.remove('cursor-targeting');
+    document.body.classList.remove('has-custom-cursor', 'cursor-targeting');
     delete documentWithState[INITIALIZED_KEY];
   };
 
   documentWithState[INITIALIZED_KEY] = { destroy };
-  document.addEventListener('mousemove', onMousemove);
-  document.addEventListener('pointerover', onPointerover);
-  document.addEventListener('pointerout', onPointerout);
-  heroTarget?.addEventListener('mouseenter', onHeroEnter);
-  heroTarget?.addEventListener('mouseleave', onHeroLeave);
-  animRing();
+  document.addEventListener('mousemove', onMousemove, { passive: true });
+  document.addEventListener('pointerover', onPointerover, { passive: true });
+  document.addEventListener('pointerout', onPointerout, { passive: true });
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  heroTarget?.addEventListener('mouseenter', onHeroEnter, { passive: true });
+  heroTarget?.addEventListener('mouseleave', onHeroLeave, { passive: true });
+  scheduleAnim();
 }

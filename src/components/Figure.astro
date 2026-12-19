@@ -23,7 +23,7 @@ const captionText = caption ?? figcaption;
 const showCells = cells;
 const figureClass = showCells ? 'post-figure post-figure-cells' : 'post-figure';
 const imageAlt = (index: number) => alts[index] ?? '';
-const assets = sources.map((source, index) => figureAssetMarkup(source, imageAlt(index)));
+const assets = await Promise.all(sources.map((source, index) => figureAssetMarkup(source, imageAlt(index))));
 ---
 <figure class={figureClass}>
   {showCells && (

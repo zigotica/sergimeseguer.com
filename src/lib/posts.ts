@@ -405,10 +405,10 @@ function sanitizeHtmlTree(node: any): any {
 
 async function renderMarkdown(sourcePath: string, body: string): Promise<string> {
   try {
-    const assetReplacements = new Map<string, string>();
+    const assetReplacements = new Map<string, { source: string; alt: string }>();
     const renderAsset: FigureAssetRenderer = (source, alt = '') => {
       const marker = `__FIGURE_ASSET_${assetReplacements.size}__`;
-      assetReplacements.set(marker, figureAssetMarkup(source, alt));
+      assetReplacements.set(marker, { source, alt });
       return marker;
     };
     const processor = unified()
@@ -425,7 +425,10 @@ async function renderMarkdown(sourcePath: string, body: string): Promise<string>
     const sanitizedTree = sanitizeNode(tree, [], renderAsset);
     const result = await processor.run(sanitizedTree);
     let html = String(processor.stringify(result));
-    for (const [marker, asset] of assetReplacements) html = html.replaceAll(marker, asset);
+    for (const [marker, { source, alt }] of assetReplacements) {
+      const asset = await figureAssetMarkup(source, alt);
+      html = html.replaceAll(marker, () => asset);
+    }
     return html;
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);

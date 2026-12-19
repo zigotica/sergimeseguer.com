@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { gzipSync } from 'node:zlib';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -172,6 +173,30 @@ test('build owns homepage output without legacy root index.html', async () => {
     const homepage = await readFile(join(outputDirectory, 'index.html'), 'utf8');
     assert.match(homepage, /Sergi[\s\S]*Meseguer/);
     assert.match(homepage, /id="contact"/);
+    assert.match(homepage, /rel="stylesheet" href="\/_astro\/[^"]+\.css"/);
+    assert.equal(await readFile(join(outputDirectory, '_headers'), 'utf8'),
+      await readFile(join(root, 'public', '_headers'), 'utf8'));
+
+    const article = await readFile(join(outputDirectory, 'thoughts/software-for-one/index.html'), 'utf8');
+    assert.match(article, /<img src="[^"]+ai-prompt\.png"[^>]+width="604" height="486" loading="lazy" decoding="async"/);
+    const index = await readFile(join(outputDirectory, 'thoughts/index.html'), 'utf8');
+    for (const html of [homepage, index, article]) {
+      const fonts = [...html.matchAll(/<link rel="preload" href="([^"]+)" as="font"/g)];
+      assert.ok(fonts.length > 0);
+      for (const [, href] of fonts) {
+        assert.ok((await readFile(join(outputDirectory, href))).length > 0, href);
+      }
+    }
+
+    // Allow some headroom over the ~9 KB JS and ~23 KB article baselines.
+    let scriptBytes = 0;
+    for (const [, attributes, body] of homepage.matchAll(/<script([^>]*)>(.*?)<\/script>/gs)) {
+      const src = attributes.match(/src="([^"]+)"/)?.[1];
+      scriptBytes += gzipSync(src ? await readFile(join(outputDirectory, src)) : body).length;
+    }
+    const articleBytes = gzipSync(article).length;
+    assert.ok(scriptBytes > 0 && scriptBytes <= 10_000, 'Homepage JS gzip bytes = ' + scriptBytes);
+    assert.ok(articleBytes <= 27_000, 'Software for one gzip bytes = ' + articleBytes);
   } finally {
     await restoreOutput();
   }

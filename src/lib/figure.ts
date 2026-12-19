@@ -1,3 +1,4 @@
+import { imageSizeFromFile } from 'image-size/fromFile';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -5,7 +6,7 @@ const FIGURE_SOURCE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]*\.(?:svg|png|jpe?g|gi
 
 export type FigureAsset =
   | { type: 'svg'; content: string }
-  | { type: 'image'; src: string };
+  | { type: 'image'; src: string; width: number; height: number };
 
 export function figurePath(source: string): string {
   const value = source.trim().replace(/^\/+/, '');
@@ -22,12 +23,18 @@ export function figurePath(source: string): string {
   return `/${path}`;
 }
 
-export function readFigureAsset(source: string): FigureAsset {
+export async function readFigureAsset(source: string): Promise<FigureAsset> {
   const path = figurePath(source);
   const filePath = join(process.cwd(), 'public', path.slice(1));
   if (!existsSync(filePath)) throw new Error(`Figure file not found: "${filePath}"`);
 
-  if (!/\.svg$/i.test(path)) return { type: 'image', src: path };
+  if (!/\.svg$/i.test(path)) {
+    const { width, height, orientation = 1 } = await imageSizeFromFile(filePath);
+    // EXIF orientations 5–8 swap the display axes.
+    return orientation >= 5 && orientation <= 8
+      ? { type: 'image', src: path, width: height, height: width }
+      : { type: 'image', src: path, width, height };
+  }
 
   const svg = readFileSync(filePath, 'utf8');
   const content = svg.replace(/^\uFEFF/, '').replace(/^\s*<\?xml[\s\S]*?\?>\s*/i, '').trim();
@@ -45,11 +52,10 @@ function escapeAttribute(value: string): string {
     .replace(/>/g, '&gt;');
 }
 
-export function figureAssetMarkup(source: string, alt = ''): string {
-  const asset = readFigureAsset(source);
-  return asset.type === 'svg'
-    ? asset.content
-    : `<img src="${asset.src}" alt="${escapeAttribute(alt)}" />`;
+export async function figureAssetMarkup(source: string, alt = ''): Promise<string> {
+  const asset = await readFigureAsset(source);
+  if (asset.type === 'svg') return asset.content;
+  return `<img src="${asset.src}" alt="${escapeAttribute(alt)}" width="${asset.width}" height="${asset.height}" loading="lazy" decoding="async" />`;
 }
 
 export function safeFigurePath(source: unknown): string | undefined {
